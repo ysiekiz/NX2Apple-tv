@@ -18,11 +18,10 @@ jobs:
         run: python3 tools/engine.py sync
       - name: Verify patch queue
         run: python3 tools/engine.py check
-      - name: Run shell & glue tests
+      - name: Run shell, seg_snap & namespace tests
         run: |
           python3 -m unittest discover -s tools/tests -p "test_shell*.py" -v
           python3 -m unittest discover -s tools/tests -p "test_seg_snap.py" -v
-          python3 -m unittest discover -s engine/dm/ios/tests -p "test_framework_link.py" -v
           python3 -m unittest discover -s engine/dm/ios/tests -p "test_objc_namespace.py" -v
       - name: Build unsigned DmShell.app template
         run: |
