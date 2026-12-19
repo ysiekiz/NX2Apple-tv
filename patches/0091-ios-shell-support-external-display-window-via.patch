@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Krzysztof <krzysztof@local.dev>
+Date: Sat, 19 Dec 2026 01:35:43 +0100
+Subject: [PATCH] ios(shell): support external display window via
+ dm_glue_set_tv_window
+
+Upstream-Status: fork-only
+
+Reason: Route external non-interactive display window from DmShell to front_ios
+
+Issue: none
+---
+ dm/ios/Sources/front_ios.m          | 29 ++++++++++++++++++++++++++++-
+ dm/ios/framework/ShellGlue.m        |  6 ++++++
+ dm/ios/tests/test_framework_link.py |  1 +
+ dm/ios/tests/test_objc_namespace.py |  1 +
+ dm/ios/tools/gen_objc_namespace.py  |  1 +
+ 5 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index 4a86b46..77c6ad5 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -171,7 +171,7 @@ static void launcher_done(void) { [g_root startGame]; }
+ #if defined(__IPHONE_27_0)   // compiled only with an SDK that has the scene accessory API
+     if (@available(iOS 27.0, *)) {   // iOS 27 offers a TV scene only to a registered scene accessory, no longer from the Info.plist entry alone (that path stays for iOS 26)
+         UISceneConfiguration *c = [[UISceneConfiguration alloc] initWithName:@"TV" sessionRole:UIWindowSceneSessionRoleExternalDisplayNonInteractive];
+-        c.delegateClass = DmTVSceneDelegate.class;
++        c.delegateClass = NSClassFromString(@"ShellExternalSceneDelegate") ?: DmTVSceneDelegate.class;
+         self.tv = [self registerSceneAccessory:[UISceneAccessory externalNonInteractiveSceneAccessoryWithConfiguration:c]];
+     }
+ #endif
+@@ -506,6 +506,33 @@ bool dm_setting_live(const char *env, const char *value) {
+ - (void)sceneDidDisconnect:(UIScene *)s { if (g_tv == self.window) tv_detach(); self.window = nil; }
+ @end
+ 
++void front_ios_set_tv_window(UIWindow * _Nullable win) {
++    if (!win) {
++        UIWindow *old = g_tv;
++        if (old) {
++            tv_detach();
++            if ([old.rootViewController isKindOfClass:DmTVVC.class]) {
++                old.rootViewController = nil;
++            }
++        }
++        return;
++    }
++    if (g_tv && g_tv != win) {
++        UIWindow *old = g_tv;
++        tv_detach();
++        if ([old.rootViewController isKindOfClass:DmTVVC.class]) {
++            old.rootViewController = nil;
++        }
++    }
++    g_tv = win;
++    if (![win.rootViewController isKindOfClass:DmTVVC.class]) {
++        win.rootViewController = [DmTVVC new];
++    }
++    if (g_root && g_root.game && g_root.game.superview != win.rootViewController.view) {
++        tv_attach();
++    }
++}
++
+ // Thermal state and screen brightness for the power and present rows every 300 frames (hle_nvn.c; its weak defaults return -1 on the Mac). thermalState: 0 nominal, 1 fair, 2 serious, 3 critical.
+ // Brightness is read on the main thread at start and on each change; every change of the thermal state and of Low Power Mode (which lowers the CPU clock) is logged with the time since launch
+ static _Atomic double g_brightness = -1;
+diff --git a/dm/ios/framework/ShellGlue.m b/dm/ios/framework/ShellGlue.m
+index 2f1e5f0..465e1df 100644
+--- a/dm/ios/framework/ShellGlue.m
++++ b/dm/ios/framework/ShellGlue.m
+@@ -17,6 +17,7 @@
+ int dm_main(int argc, char **argv);   // dm/host/main.c compiled in with -Dmain=dm_main
+ UIViewController *front_ios_root(void);
+ void front_ios_focus_event(int ev);
++void front_ios_set_tv_window(UIWindow * _Nullable win);
+ 
+ __attribute__((used, visibility("default"))) const int dm_glue_version = DM_GLUE_VERSION;
+ 
+@@ -51,6 +52,11 @@ void dm_glue_present_game(void *win) {
+     dm_rotation_set(NULL);
+ }
+ 
++__attribute__((used, visibility("default")))
++void dm_glue_set_tv_window(void *win) {
++    front_ios_set_tv_window((__bridge UIWindow *)win);
++}
++
+ __attribute__((used, visibility("default")))
+ void dm_glue_focus_event(int ev) {
+     front_ios_focus_event(ev);
+diff --git a/dm/ios/tests/test_framework_link.py b/dm/ios/tests/test_framework_link.py
+index a0622ae..f9cb5b1 100644
+--- a/dm/ios/tests/test_framework_link.py
++++ b/dm/ios/tests/test_framework_link.py
+@@ -193,6 +193,7 @@ class FrameworkLinkTests(unittest.TestCase):
+             '_dm_glue_version',
+             '_dm_glue_start_game',
+             '_dm_glue_present_game',
++            '_dm_glue_set_tv_window',
+             '_dm_glue_focus_event',
+         }
+         self.assertEqual(set(exported_lines), expected_exports,
+diff --git a/dm/ios/tests/test_objc_namespace.py b/dm/ios/tests/test_objc_namespace.py
+index d62b431..3be8002 100644
+--- a/dm/ios/tests/test_objc_namespace.py
++++ b/dm/ios/tests/test_objc_namespace.py
+@@ -465,6 +465,7 @@ class DualFrameworkDlopenIsolationTests(unittest.TestCase):
+             '_dm_glue_version',
+             '_dm_glue_start_game',
+             '_dm_glue_present_game',
++            '_dm_glue_set_tv_window',
+             '_dm_glue_focus_event',
+         }
+         for dylib in (dylib_a, dylib_b):
+diff --git a/dm/ios/tools/gen_objc_namespace.py b/dm/ios/tools/gen_objc_namespace.py
+index 0044eb0..dbbc326 100644
+--- a/dm/ios/tools/gen_objc_namespace.py
++++ b/dm/ios/tools/gen_objc_namespace.py
+@@ -39,6 +39,7 @@ BASE_GLUE_SYMBOLS = (
+     'dm_glue_version',
+     'dm_glue_start_game',
+     'dm_glue_present_game',
++    'dm_glue_set_tv_window',
+     'dm_glue_focus_event',
+ )
+ 

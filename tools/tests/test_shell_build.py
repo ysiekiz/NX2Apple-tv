@@ -136,7 +136,7 @@ class ShellMainProvidesWhatFrontIosTakes(unittest.TestCase):
         wanted = re.findall(r'^[A-Za-z_][\w \t\*]*?\b(\w+)\([^)]*\);[ \t]*//[^\n]*\bmain\.m\b', front, re.M)
         self.assertIn('front_ios_boot_message', wanted)
         glue = (ENGINE / 'dm/ios/framework/ShellGlue.m').read_text()
-        wanted_all = [*dict.fromkeys(wanted), 'dm_glue_start_game', 'dm_glue_present_game', 'dm_glue_focus_event']
+        wanted_all = [*dict.fromkeys(wanted), 'dm_glue_start_game', 'dm_glue_present_game', 'dm_glue_set_tv_window', 'dm_glue_focus_event']
         missing = [n for n in wanted_all if not re.search(r'^[A-Za-z_][\w \t\*]*?\b' + n + r'\([^)]*\)[ \t]*\{', glue, re.M)]
         self.assertEqual(missing, [], 'ShellGlue.m does not define what front_ios.m and ShellMain.m take')
         self.assertIn('dm_glue_version =', glue)

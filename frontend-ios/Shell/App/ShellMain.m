@@ -55,6 +55,9 @@ typedef struct {
 } DmFwSnap;
 
 static dm_glue_present_fn g_present;
+static void (*g_set_tv_window)(void *win);
+static UIWindow *g_external_window;
+static id g_external_accessory;
 static dm_glue_focus_fn g_focus;
 static UIViewController *g_library_vc;
 static char g_active_exe[1024];
@@ -92,7 +95,8 @@ static void shell_sync_focus(void) {
 static UIWindow *shell_key_window(void) {
     UIWindow *window = nil;
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
-        if ([s isKindOfClass:UIWindowScene.class]) {
+        if ([s isKindOfClass:UIWindowScene.class] &&
+            [s.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) {
             for (UIWindow *w in ((UIWindowScene *)s).windows) {
                 if (w.isKeyWindow || !window) window = w;
             }
@@ -365,6 +369,9 @@ void dm_shell_return_to_library(void) {
         g_active_exe[0] = '\0';
         g_active_game_id[0] = '\0';
         g_focus = NULL;
+        if (g_set_tv_window) g_set_tv_window(NULL);
+        g_set_tv_window = NULL;
+        if (g_external_window) g_external_window.rootViewController = nil;
         g_present = NULL;
         g_boot_ok = 0;
         g_engine_level = 0;
@@ -599,6 +606,7 @@ const char *dm_shell_start_game(const char *const *keys, const char *const *valu
     else g_active_game_id[0] = '\0';
     g_active_fbase = info.dli_fbase;
     g_present = present;
+    g_set_tv_window = (void (*)(void *))dlsym(h, "dm_glue_set_tv_window");
     g_focus = focus;
     g_boot_ok = 1;
     return NULL;
@@ -725,6 +733,7 @@ void dm_shell_present_game(void) {
     if (!window || !g_present) { fprintf(stderr, "[RED] shell: no window for the game view\n"); return; }
     g_engine_level = 0;
     g_present((__bridge void *)window);
+    if (g_set_tv_window && g_external_window) g_set_tv_window((__bridge void *)g_external_window);
     dc_arm_observers();
     shell_sync_focus();
     shell_arm_picture_stretch(window);
@@ -755,6 +764,9 @@ static UIInterfaceOrientationMask shell_orientations(UITraitCollection *traits) 
     return shell_orientations(window.traitCollection);   // iOS 26
 }
 - (UISceneConfiguration *)application:(UIApplication *)a configurationForConnectingSceneSession:(UISceneSession *)s options:(UISceneConnectionOptions *)o {
+    if ([s.role isEqualToString:UIWindowSceneSessionRoleExternalDisplayNonInteractive]) {
+        return [[UISceneConfiguration alloc] initWithName:@"TV" sessionRole:s.role];
+    }
     return [[UISceneConfiguration alloc] initWithName:@"Default" sessionRole:s.role];
 }
 - (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {
@@ -788,6 +800,13 @@ static NSURL *shell_pick_launch_url(NSSet<UIOpenURLContext *> *contexts) {
     g_library_vc = [ShellLibrary makeControllerWithInitialURL:initialURL];
     self.window.rootViewController = g_library_vc;
     [self.window makeKeyAndVisible];
+#if defined(__IPHONE_27_0)
+    if (@available(iOS 27.0, *)) {
+        UISceneConfiguration *c = [[UISceneConfiguration alloc] initWithName:@"TV" sessionRole:UIWindowSceneSessionRoleExternalDisplayNonInteractive];
+        c.delegateClass = NSClassFromString(@"ShellExternalSceneDelegate");
+        g_external_accessory = [g_library_vc registerSceneAccessory:[UISceneAccessory externalNonInteractiveSceneAccessoryWithConfiguration:c]];
+    }
+#endif
 }
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
     (void)scene;
@@ -803,6 +822,34 @@ static NSURL *shell_pick_launch_url(NSSet<UIOpenURLContext *> *contexts) {
 - (void)sceneDidEnterBackground:(UIScene *)s { (void)s; g_app_bg = 1; if (g_boot_ok) [ShellLibrary gameDidCheckpoint]; shell_sync_focus(); }
 - (void)sceneWillEnterForeground:(UIScene *)s { (void)s; g_app_bg = 0; shell_sync_focus(); }
 - (void)sceneDidBecomeActive:(UIScene *)s { (void)s; g_app_resigned = 0; if (g_boot_ok) [ShellLibrary gameDidResume]; shell_sync_focus(); }
+@end
+
+@interface ShellExternalSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property (strong, nonatomic) UIWindow *window;
+@end
+
+@implementation ShellExternalSceneDelegate
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)o {
+    (void)session; (void)o;
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.backgroundColor = UIColor.blackColor;
+    self.window.hidden = NO;
+    g_external_window = self.window;
+    if (g_boot_ok && g_set_tv_window) {
+        g_set_tv_window((__bridge void *)self.window);
+    }
+}
+- (void)sceneDidDisconnect:(UIScene *)scene {
+    (void)scene;
+    if (g_external_window == self.window) {
+        g_external_window = nil;
+        if (g_boot_ok && g_set_tv_window) {
+            g_set_tv_window(NULL);
+        }
+    }
+    self.window.rootViewController = nil;
+    self.window = nil;
+}
 @end
 
 // The performance HUD (the per-game setting DM_METAL_HUD) needs MTL_HUD_ENABLED in the environment before Metal starts in this

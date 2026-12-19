@@ -1,0 +1,37 @@
+name: Build iOS DmShell Template (TV Out)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-shell-template:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Xcode & iOS SDK version
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Ensure xcodegen is installed
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+      - name: Sync engine
+        run: python3 tools/engine.py sync
+      - name: Verify patch queue
+        run: python3 tools/engine.py check
+      - name: Run shell & glue tests
+        run: |
+          python3 -m unittest discover -s tools/tests -p "test_shell*.py" -v
+          python3 -m unittest discover -s tools/tests -p "test_seg_snap.py" -v
+          python3 -m unittest discover -s engine/dm/ios/tests -p "test_framework_link.py" -v
+          python3 -m unittest discover -s engine/dm/ios/tests -p "test_objc_namespace.py" -v
+      - name: Build unsigned DmShell.app template
+        run: |
+          python3 tools/build_shell_template.py --out "$RUNNER_TEMP/shell_template/DmShell.app"
+      - name: Archive DmShell.app template
+        run: |
+          tar -C "$RUNNER_TEMP/shell_template" -czf "$RUNNER_TEMP/DmShell-template-ios.tar.gz" DmShell.app
+      - name: Upload DmShell.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DmShell-template-ios
+          path: ${{ runner.temp }}/DmShell-template-ios.tar.gz
